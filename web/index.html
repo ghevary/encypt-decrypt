@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Enkripsi Video LCG DES</title>
+<meta name="claude:search" content="Alat web untuk mengenkripsi dan mendekripsi file video langsung di browser memakai dua algoritma: stream cipher dengan keystream Linear Congruential Generator, dan gabungan stream cipher LCG lalu DES mode CBC. Pengguna memilih video, mengisi kunci, lalu melihat waktu proses, perbandingan byte heksadesimal, histogram sebaran byte, dan pratinjau video hasil dekripsi. Tampilan bergaya papan jadwal Swiss: putih, hitam, dan merah sinyal.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: tugas kriptografi yang rapi dan tegas, seperti alat lab.
+   IDEA: papan jadwal Swiss - tiap tahap enkripsi adalah "stasiun" bernomor besar di kolom kiri.
+   PICTURE: alat itu sendiri + jalur pipa Plain -> LCG -> DES-CBC -> Cipher, dan histogram byte sebelum/sesudah.
+   COLOUR and TYPE: putih, hitam, merah sinyal #e4002b, satu abu; malam #0e0e0e. Archivo lebar 800 + Archivo.
+   LAYOUT: tepi kiri tegas, garis atas tebal, dua kolom (kontrol | hasil) yang menumpuk di bawah 860px. */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#111,#f2f2f2);--mut:light-dark(#6b6b6b,#9a9a9a);--line:light-dark(#d9d9d9,#2c2c2c);--soft:light-dark(#f4f4f4,#181818);--red:#e4002b}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Archivo,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-stretch:112%;font-weight:800;line-height:1.05;margin:0;text-wrap:balance}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px);max-width:1240px;margin:0 auto}
+.mut{color:var(--mut)}
+button,input,select{font:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.top{border-top:10px solid var(--ink);display:flex;flex-wrap:wrap;gap:8px 32px;align-items:end;justify-content:space-between}
+.top h1{font-size:clamp(32px,5vw,50px);max-width:16ch}
+.top p{margin:0;max-width:46ch}
+.tool{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(20px,3vw,40px);padding-top:0}
+@media(max-width:860px){.tool{grid-template-columns:minmax(0,1fr)}}
+.st{display:grid;grid-template-columns:56px minmax(0,1fr);gap:0 14px;padding:16px 0;border-top:2px solid var(--ink)}
+.st .n{font-size:44px;font-weight:800;font-stretch:112%;line-height:.9;color:var(--red)}
+.st label,.st .lbl{display:block;font-weight:700;margin-bottom:8px}
+.drop{border:2px dashed var(--line);padding:18px;text-align:center;cursor:pointer;background:var(--soft)}
+.drop.on{border-color:var(--red)}
+.drop b{display:block;overflow-wrap:anywhere}
+input[type=password],input[type=text]{width:100%;height:46px;padding:0 12px;border:2px solid var(--ink);background:var(--bg);color:var(--ink);font-size:16px}
+.seg{display:grid;gap:8px}
+.seg label{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:2px solid var(--line);cursor:pointer;font-weight:400;margin:0}
+.seg label:has(input:checked){border-color:var(--ink);background:var(--soft)}
+.seg input{accent-color:var(--red);width:18px;height:18px;margin-top:3px}
+.seg small{display:block;color:var(--mut);font-size:14px}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.btn{min-height:50px;border:2px solid var(--ink);background:var(--ink);color:var(--bg);font-weight:800;cursor:pointer}
+.btn.alt{background:var(--bg);color:var(--ink)}
+.btn:disabled{opacity:.4;cursor:not-allowed}
+.btn:focus-visible,.drop:focus-visible,input:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.hint{font-size:14px;color:var(--mut);margin:8px 0 0}
+</style>
+<header class="band top">
+  <h1>Enkripsi &amp; dekripsi video</h1>
+  <p class="mut">Algoritma 1: stream cipher LCG. Algoritma 2: gabungan stream cipher LCG lalu DES mode CBC. Semua proses berjalan di browser ini, video tidak diunggah ke mana pun.</p>
+</header>
+
+<main class="band tool">
+  <section aria-label="Pengaturan">
+    <div class="st"><div class="n">1</div><div>
+      <span class="lbl">File</span>
+      <div class="drop" id="drop" tabindex="0" role="button" aria-label="Pilih file">
+        <b id="fname">Pilih atau seret video ke sini</b>
+        <span class="mut" id="fmeta">.mp4, .avi, .mkv, .mov, atau file terenkripsi (.enc)</span>
+      </div>
+      <input type="file" id="file" hidden>
+    </div></div>
+    <div class="st"><div class="n">2</div><div>
+      <label for="key">Kunci</label>
+      <input type="password" id="key" autocomplete="off" placeholder="mis. UDINUS123">
+      <p class="hint">Dari kunci ini dibuat SHA-256: 4 byte pertama jadi seed LCG, 8 byte berikutnya jadi kunci DES.</p>
+    </div></div>
+    <div class="st"><div class="n">3</div><div>
+      <span class="lbl">Algoritma (untuk enkripsi)</span>
+      <div class="seg">
+        <label><input type="radio" name="mode" value="1"><span>Stream cipher LCG<small>C = P XOR K, K dari X(n+1) = (a·X(n) + c) mod 2³²</small></span></label>
+        <label><input type="radio" name="mode" value="2" checked><span>Gabungan LCG + DES-CBC<small>Super enkripsi: XOR keystream LCG, lalu DES 64 bit berantai CBC</small></span></label>
+      </div>
+      <p class="hint">Saat dekripsi, algoritma dibaca otomatis dari header file.</p>
+    </div></div>
+    <div class="st"><div class="n">4</div><div>
+      <span class="lbl">Proses</span>
+      <div class="btns">
+        <button class="btn" id="bEnc" disabled>Enkripsi</button>
+        <button class="btn alt" id="bDec" disabled>Dekripsi</button>
+      </div>
+    </div></div>
+  </section>
+
+<style>
+.res{border-top:2px solid var(--ink);padding-top:16px}
+.status{display:flex;justify-content:space-between;gap:12px;font-weight:700}
+.bar{height:10px;background:var(--soft);border:1px solid var(--line);margin:8px 0 16px}
+.bar i{display:block;height:100%;width:0;background:var(--red);transition:width .15s}
+.err{color:var(--red);font-weight:700}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:20px}
+@media(max-width:520px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.stats div{border-left:4px solid var(--ink);padding-left:10px}
+.stats b{display:block;font-size:clamp(22px,3vw,30px);font-weight:800;font-stretch:112%;line-height:1.1;white-space:nowrap}
+.stats span{font-size:13px;color:var(--mut)}
+.pipe{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 20px;font-weight:700;font-size:14px}
+.pipe span{padding:6px 10px;border:2px solid var(--ink)}
+.pipe span.k{background:var(--red);border-color:var(--red);color:#fff}
+.pipe em{font-style:normal;color:var(--mut)}
+h2{font-size:22px;margin:22px 0 10px}
+.hx{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+@media(max-width:520px){.hx{grid-template-columns:minmax(0,1fr)}}
+.hx pre{margin:0;padding:10px;background:var(--soft);font:13px/1.5 ui-monospace,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;min-height:120px}
+.hx .cap{font-size:14px;font-weight:700;margin-bottom:4px}
+.fig{position:relative;height:140px;background:var(--soft)}
+.fig>canvas{position:absolute;inset:0;width:100%;height:100%}
+.vid video{width:100%;max-height:360px;background:#000;display:block}
+.vid .none{padding:28px 16px;background:var(--soft);text-align:center}
+.dl{margin-top:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.dl .btn{padding:0 20px}
+.empty{padding:40px 0;color:var(--mut)}
+</style>
+  <section class="res" aria-label="Hasil" aria-live="polite">
+    <div class="status"><span id="stTxt">Siap</span><span id="stPct"></span></div>
+    <div class="bar"><i id="barI"></i></div>
+    <div id="err" class="err"></div>
+    <div id="empty" class="empty">Pilih file dan isi kunci. Hasil enkripsi atau dekripsi, perbandingan byte, dan pratinjau video muncul di sini.</div>
+    <div id="out" hidden>
+      <div class="pipe" id="pipe"></div>
+      <div class="stats" id="stats"></div>
+      <h2>Sebaran byte</h2>
+      <p class="hint" style="margin-top:-4px">Kiri: input. Kanan: output. Hasil enkripsi yang baik terlihat rata (semua nilai byte 0–255 muncul sama sering).</p>
+      <div class="hx">
+        <div><div class="cap" id="hcapA">Input</div><div class="fig"><canvas id="histA"></canvas></div></div>
+        <div><div class="cap" id="hcapB">Output</div><div class="fig"><canvas id="histB"></canvas></div></div>
+      </div>
+      <h2>32 byte pertama (hex)</h2>
+      <div class="hx">
+        <div><div class="cap">Input</div><pre id="hexA"></pre></div>
+        <div><div class="cap">Output</div><pre id="hexB"></pre></div>
+      </div>
+      <h2>Video</h2>
+      <div class="hx vid">
+        <div><div class="cap">Input</div><div id="vA"></div></div>
+        <div><div class="cap">Output</div><div id="vB"></div></div>
+      </div>
+      <div class="dl"><button class="btn" id="bSave">Simpan hasil</button><span class="mut" id="saveMsg"></span></div>
+    </div>
+  </section>
+</main>
+<script type="text/plain" id="core">
+// ===== Inti kriptografi (dipakai di Web Worker dan bisa diuji di Node) =====
+const LCG_A = 1664525, LCG_C = 1013904223; // X(n+1) = (a*X(n) + c) mod 2^32
+
+// ---------- ALGORITMA 1: Stream Cipher LCG ----------
+function streamCipher(data, seed, onProg) {            // data: Uint8Array, diubah di tempat
+  let x = seed >>> 0;
+  const n = data.length, step = 1 << 22;
+  for (let i = 0; i < n; i++) {
+    x = (Math.imul(LCG_A, x) + LCG_C) >>> 0;          // X(i+1)
+    data[i] ^= x >>> 24;                               // byte kunci = 8 bit teratas
+    if (onProg && (i & (step - 1)) === 0) onProg(i / n);
+  }
+  return data;
+}
+
+// ---------- DES (ditulis manual, sesuai FIPS 46-3) ----------
+const IP = [58,50,42,34,26,18,10,2,60,52,44,36,28,20,12,4,62,54,46,38,30,22,14,6,64,56,48,40,32,24,16,8,57,49,41,33,25,17,9,1,59,51,43,35,27,19,11,3,61,53,45,37,29,21,13,5,63,55,47,39,31,23,15,7];
+const FP = [40,8,48,16,56,24,64,32,39,7,47,15,55,23,63,31,38,6,46,14,54,22,62,30,37,5,45,13,53,21,61,29,36,4,44,12,52,20,60,28,35,3,43,11,51,19,59,27,34,2,42,10,50,18,58,26,33,1,41,9,49,17,57,25];
+const PC1 = [57,49,41,33,25,17,9,1,58,50,42,34,26,18,10,2,59,51,43,35,27,19,11,3,60,52,44,36,63,55,47,39,31,23,15,7,62,54,46,38,30,22,14,6,61,53,45,37,29,21,13,5,28,20,12,4];
+const PC2 = [14,17,11,24,1,5,3,28,15,6,21,10,23,19,12,4,26,8,16,7,27,20,13,2,41,52,31,37,47,55,30,40,51,45,33,48,44,49,39,56,34,53,46,42,50,36,29,32];
+const SHIFTS = [1,1,2,2,2,2,2,2,1,2,2,2,2,2,2,1];
+const P = [16,7,20,21,29,12,28,17,1,15,23,26,5,18,31,10,2,8,24,14,32,27,3,9,19,13,30,6,22,11,4,25];
+const S = [
+ [14,4,13,1,2,15,11,8,3,10,6,12,5,9,0,7,0,15,7,4,14,2,13,1,10,6,12,11,9,5,3,8,4,1,14,8,13,6,2,11,15,12,9,7,3,10,5,0,15,12,8,2,4,9,1,7,5,11,3,14,10,0,6,13],
+ [15,1,8,14,6,11,3,4,9,7,2,13,12,0,5,10,3,13,4,7,15,2,8,14,12,0,1,10,6,9,11,5,0,14,7,11,10,4,13,1,5,8,12,6,9,3,2,15,13,8,10,1,3,15,4,2,11,6,7,12,0,5,14,9],
+ [10,0,9,14,6,3,15,5,1,13,12,7,11,4,2,8,13,7,0,9,3,4,6,10,2,8,5,14,12,11,15,1,13,6,4,9,8,15,3,0,11,1,2,12,5,10,14,7,1,10,13,0,6,9,8,7,4,15,14,3,11,5,2,12],
+ [7,13,14,3,0,6,9,10,1,2,8,5,11,12,4,15,13,8,11,5,6,15,0,3,4,7,2,12,1,10,14,9,10,6,9,0,12,11,7,13,15,1,3,14,5,2,8,4,3,15,0,6,10,1,13,8,9,4,5,11,12,7,2,14],
+ [2,12,4,1,7,10,11,6,8,5,3,15,13,0,14,9,14,11,2,12,4,7,13,1,5,0,15,10,3,9,8,6,4,2,1,11,10,13,7,8,15,9,12,5,6,3,0,14,11,8,12,7,1,14,2,13,6,15,0,9,10,4,5,3],
+ [12,1,10,15,9,2,6,8,0,13,3,4,14,7,5,11,10,15,4,2,7,12,9,5,6,1,13,14,0,11,3,8,9,14,15,5,2,8,12,3,7,0,4,10,1,13,11,6,4,3,2,12,9,5,15,10,11,14,1,7,6,0,8,13],
+ [4,11,2,14,15,0,8,13,3,12,9,7,5,10,6,1,13,0,11,7,4,9,1,10,14,3,5,12,2,15,8,6,1,4,11,13,12,3,7,14,10,15,6,8,0,5,9,2,6,11,13,8,1,4,10,7,9,5,0,15,14,2,3,12],
+ [13,2,8,4,6,15,11,1,10,9,3,14,5,0,12,7,1,15,13,8,10,3,7,4,12,5,6,11,0,14,9,2,7,11,4,1,9,12,14,2,0,6,10,13,15,3,5,8,2,1,14,7,4,10,8,13,15,12,9,0,3,5,6,11]
+];
+
+// Tabel bantu supaya cepat: permutasi 64 bit dihitung per byte (8 lookup), S-box digabung dengan P.
+function permTable(T) {                               // hasil: [hi, lo] untuk tiap (posisi byte, nilai byte)
+  const hi = new Uint32Array(8 * 256), lo = new Uint32Array(8 * 256);
+  for (let b = 0; b < 8; b++) for (let v = 0; v < 256; v++) {
+    let h = 0, l = 0;
+    for (let j = 0; j < 64; j++) {
+      const src = T[j] - 1;
+      if ((src >> 3) === b && (v >> (7 - (src & 7))) & 1) {
+        if (j < 32) h |= 1 << (31 - j); else l |= 1 << (63 - j);
+      }
+    }
+    hi[b * 256 + v] = h >>> 0; lo[b * 256 + v] = l >>> 0;
+  }
+  return [hi, lo];
+}
+const [IPH, IPL] = permTable(IP), [FPH, FPL] = permTable(FP);
+const SP = [];
+for (let i = 0; i < 8; i++) {
+  const t = new Uint32Array(64);
+  for (let v = 0; v < 64; v++) {
+    const row = ((v & 32) >> 4) | (v & 1), col = (v >> 1) & 15;
+    const s = S[i][row * 16 + col];
+    let out = 0;
+    for (let j = 0; j < 32; j++) {                    // P: bit output j diambil dari bit input P[j]
+      const src = P[j] - 1;                           // posisi 0..31 pada keluaran S-box gabungan
+      if ((src >> 2) === i && (s >> (3 - (src & 3))) & 1) out |= 1 << (31 - j);
+    }
+    t[v] = out >>> 0;
+  }
+  SP.push(t);
+}
+
+function getBit(bytes, pos) { return (bytes[pos >> 3] >> (7 - (pos & 7))) & 1; }
+
+function desKeySchedule(key) {                        // key: 8 byte -> 16 subkunci x 8 potongan 6 bit
+  const cd = PC1.map(p => getBit(key, p - 1));
+  let C = cd.slice(0, 28), D = cd.slice(28);
+  const K = new Uint8Array(16 * 8);
+  for (let r = 0; r < 16; r++) {
+    for (let s = 0; s < SHIFTS[r]; s++) { C.push(C.shift()); D.push(D.shift()); }
+    const CD = C.concat(D), k48 = PC2.map(p => CD[p - 1]);
+    for (let i = 0; i < 8; i++) {
+      let v = 0; for (let j = 0; j < 6; j++) v = (v << 1) | k48[i * 6 + j];
+      K[r * 8 + i] = v;
+    }
+  }
+  return K;
+}
+
+function feistel(R, K, r) {
+  const o = r * 8;
+  return (SP[0][(((R & 1) << 5) | (R >>> 27)) ^ K[o]] |
+          SP[1][((R >>> 23) & 63) ^ K[o + 1]] |
+          SP[2][((R >>> 19) & 63) ^ K[o + 2]] |
+          SP[3][((R >>> 15) & 63) ^ K[o + 3]] |
+          SP[4][((R >>> 11) & 63) ^ K[o + 4]] |
+          SP[5][((R >>> 7) & 63) ^ K[o + 5]] |
+          SP[6][((R >>> 3) & 63) ^ K[o + 6]] |
+          SP[7][(((R & 31) << 1) | (R >>> 31)) ^ K[o + 7]]) >>> 0;
+}
+
+// Satu blok 64 bit (hi, lo) -> [hi, lo]. dec=true memakai subkunci terbalik.
+function desBlock(hi, lo, K, dec) {
+  let L = (IPH[hi >>> 24] | IPH[256 + ((hi >>> 16) & 255)] | IPH[512 + ((hi >>> 8) & 255)] | IPH[768 + (hi & 255)] |
+           IPH[1024 + (lo >>> 24)] | IPH[1280 + ((lo >>> 16) & 255)] | IPH[1536 + ((lo >>> 8) & 255)] | IPH[1792 + (lo & 255)]) >>> 0;
+  let R = (IPL[hi >>> 24] | IPL[256 + ((hi >>> 16) & 255)] | IPL[512 + ((hi >>> 8) & 255)] | IPL[768 + (hi & 255)] |
+           IPL[1024 + (lo >>> 24)] | IPL[1280 + ((lo >>> 16) & 255)] | IPL[1536 + ((lo >>> 8) & 255)] | IPL[1792 + (lo & 255)]) >>> 0;
+  for (let r = 0; r < 16; r++) {
+    const t = (L ^ feistel(R, K, dec ? 15 - r : r)) >>> 0;
+    L = R; R = t;
+  }
+  const h = R, l = L;                                 // tukar terakhir (R16 L16)
+  return [
+    (FPH[h >>> 24] | FPH[256 + ((h >>> 16) & 255)] | FPH[512 + ((h >>> 8) & 255)] | FPH[768 + (h & 255)] |
+     FPH[1024 + (l >>> 24)] | FPH[1280 + ((l >>> 16) & 255)] | FPH[1536 + ((l >>> 8) & 255)] | FPH[1792 + (l & 255)]) >>> 0,
+    (FPL[h >>> 24] | FPL[256 + ((h >>> 16) & 255)] | FPL[512 + ((h >>> 8) & 255)] | FPL[768 + (h & 255)] |
+     FPL[1024 + (l >>> 24)] | FPL[1280 + ((l >>> 16) & 255)] | FPL[1536 + ((l >>> 8) & 255)] | FPL[1792 + (l & 255)]) >>> 0
+  ];
+}
+
+function rd32(a, i) { return ((a[i] << 24) | (a[i + 1] << 16) | (a[i + 2] << 8) | a[i + 3]) >>> 0; }
+function wr32(a, i, v) { a[i] = v >>> 24; a[i + 1] = (v >>> 16) & 255; a[i + 2] = (v >>> 8) & 255; a[i + 3] = v & 255; }
+
+// ---------- DES mode CBC + padding PKCS#7 ----------
+// C(i) = E_K( P(i) XOR C(i-1) ), C(0) = IV
+function desCbcEncrypt(data, key, iv, onProg) {
+  const K = desKeySchedule(key), pad = 8 - (data.length % 8);
+  const out = new Uint8Array(data.length + pad);
+  out.set(data); out.fill(pad, data.length);
+  let ph = rd32(iv, 0), pl = rd32(iv, 4);
+  const step = 1 << 20;
+  for (let i = 0; i < out.length; i += 8) {
+    const c = desBlock((rd32(out, i) ^ ph) >>> 0, (rd32(out, i + 4) ^ pl) >>> 0, K, false);
+    wr32(out, i, c[0]); wr32(out, i + 4, c[1]);
+    ph = c[0]; pl = c[1];
+    if (onProg && (i & (step - 1)) === 0) onProg(i / out.length);
+  }
+  return out;
+}
+// P(i) = D_K( C(i) ) XOR C(i-1)
+function desCbcDecrypt(data, key, iv, onProg) {
+  if (data.length === 0 || data.length % 8) throw new Error("Panjang ciphertext bukan kelipatan 8 byte.");
+  const K = desKeySchedule(key), out = new Uint8Array(data.length);
+  let ph = rd32(iv, 0), pl = rd32(iv, 4);
+  const step = 1 << 20;
+  for (let i = 0; i < data.length; i += 8) {
+    const ch = rd32(data, i), cl = rd32(data, i + 4), p = desBlock(ch, cl, K, true);
+    wr32(out, i, (p[0] ^ ph) >>> 0); wr32(out, i + 4, (p[1] ^ pl) >>> 0);
+    ph = ch; pl = cl;
+    if (onProg && (i & (step - 1)) === 0) onProg(i / data.length);
+  }
+  const n = out[out.length - 1];
+  if (n < 1 || n > 8) throw new Error("Padding tidak valid (kunci salah atau file rusak).");
+  for (let i = out.length - n; i < out.length; i++) if (out[i] !== n) throw new Error("Padding tidak valid.");
+  return out.subarray(0, out.length - n);
+}
+
+// ---------- Kunci & format file (sama dengan versi Python) ----------
+// MAGIC "KVID"(4) | MODE(1) | KEYCHECK(4) | IV(8) | UKURAN_ASLI(8, big endian) | CIPHERTEXT
+async function sha256(bytes) { return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)); }
+async function deriveKeys(password) {
+  const enc = new TextEncoder(), pw = enc.encode(password);
+  const h = await sha256(pw);
+  const ck = new Uint8Array(3 + pw.length); ck.set(enc.encode("cek")); ck.set(pw, 3);
+  return { seed: rd32(h, 0), desKey: h.slice(4, 12), check: (await sha256(ck)).slice(0, 4) };
+}
+
+async function encryptFile(buf, password, mode, iv, prog) {
+  const k = await deriveKeys(password), plain = new Uint8Array(buf);
+  const size = plain.length;
+  let ct;
+  if (mode === 1) ct = streamCipher(plain, k.seed, p => prog(p, "Stream cipher LCG"));
+  else {
+    const c1 = streamCipher(plain, k.seed, p => prog(p * 0.15, "Tahap 1: stream cipher LCG"));
+    ct = desCbcEncrypt(c1, k.desKey, iv, p => prog(0.15 + p * 0.85, "Tahap 2: DES-CBC"));
+  }
+  const out = new Uint8Array(25 + ct.length);
+  out.set([75, 86, 73, 68], 0); out[4] = mode; out.set(k.check, 5); out.set(iv, 9);
+  wr32(out, 17, Math.floor(size / 2 ** 32)); wr32(out, 21, size >>> 0);
+  out.set(ct, 25);
+  return out;
+}
+
+async function decryptFile(buf, password, prog) {
+  const d = new Uint8Array(buf);
+  if (d.length < 25 || d[0] !== 75 || d[1] !== 86 || d[2] !== 73 || d[3] !== 68)
+    throw new Error("Bukan file hasil enkripsi program ini.");
+  const mode = d[4], iv = d.slice(9, 17), size = rd32(d, 17) * 2 ** 32 + rd32(d, 21);
+  const k = await deriveKeys(password);
+  for (let i = 0; i < 4; i++) if (d[5 + i] !== k.check[i]) throw new Error("Kunci salah.");
+  const ct = d.slice(25);
+  let plain;
+  if (mode === 1) plain = streamCipher(ct, k.seed, p => prog(p, "Stream cipher LCG"));
+  else {
+    const c1 = desCbcDecrypt(ct, k.desKey, iv, p => prog(p * 0.85, "Tahap 1: DES-CBC dekripsi"));
+    plain = streamCipher(c1, k.seed, p => prog(0.85 + p * 0.15, "Tahap 2: stream cipher LCG"));
+  }
+  if (plain.length !== size) throw new Error("Ukuran hasil tidak cocok, file rusak.");
+  return { mode, data: plain };
+}
+
+if (typeof module !== "undefined") module.exports = { streamCipher, desBlock, desKeySchedule, desCbcEncrypt, desCbcDecrypt, encryptFile, decryptFile };
+</script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const workerSrc = $("core").textContent + `
+self.onmessage = async e => {
+  const { op, buf, pwd, mode } = e.data;
+  let last = 0;
+  const prog = (p, label) => { const t = Date.now(); if (t - last > 80) { last = t; self.postMessage({ type: "prog", p, label }); } };
+  try {
+    const t0 = performance.now();
+    let out, m = mode;
+    if (op === "enc") out = await encryptFile(buf, pwd, mode, crypto.getRandomValues(new Uint8Array(8)), prog);
+    else { const r = await decryptFile(buf, pwd, prog); out = r.data.slice(); m = r.mode; }
+    self.postMessage({ type: "done", out: out.buffer, mode: m, ms: performance.now() - t0 }, [out.buffer]);
+  } catch (err) { self.postMessage({ type: "err", msg: err.message }); }
+};`;
+const workerUrl = URL.createObjectURL(new Blob([workerSrc], { type: "text/javascript" }));
+
+let file = null, inBytes = null, result = null, urls = [], downloads = null;
+const MODE = { 1: "Stream cipher LCG", 2: "Gabungan LCG + DES-CBC" };
+
+if (window.claude && window.claude.use) window.claude.use("downloads").then(d => { downloads = d; }).catch(() => {});
+
+function fmtSize(n) { return n >= 1e6 ? (n / 1e6).toFixed(2) + " MB" : (n / 1e3).toFixed(1) + " KB"; }
+function setFile(f) {
+  if (!f) return;
+  file = f; inBytes = null;
+  $("fname").textContent = f.name;
+  $("fmeta").textContent = fmtSize(f.size);
+  refresh();
+}
+function refresh() {
+  const ok = file && $("key").value.length > 0;
+  $("bEnc").disabled = $("bDec").disabled = !ok;
+}
+$("drop").onclick = () => $("file").click();
+$("drop").onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("file").click(); } };
+$("file").onchange = e => setFile(e.target.files[0]);
+$("drop").ondragover = e => { e.preventDefault(); $("drop").classList.add("on"); };
+$("drop").ondragleave = () => $("drop").classList.remove("on");
+$("drop").ondrop = e => { e.preventDefault(); $("drop").classList.remove("on"); setFile(e.dataTransfer.files[0]); };
+$("key").oninput = refresh;
+
+function status(txt, p) {
+  $("stTxt").textContent = txt;
+  $("stPct").textContent = p == null ? "" : Math.round(p * 100) + "%";
+  $("barI").style.width = (p == null ? 0 : p * 100) + "%";
+}
+
+async function run(op) {
+  $("err").textContent = "";
+  $("bEnc").disabled = $("bDec").disabled = true;
+  status("Membaca file…", 0);
+  try { inBytes = new Uint8Array(await file.arrayBuffer()); }
+  catch (e) { $("err").textContent = "File tidak bisa dibaca: " + e.message; refresh(); return; }
+  const mode = +document.querySelector("input[name=mode]:checked").value;
+  const w = new Worker(workerUrl);
+  w.onmessage = e => {
+    const m = e.data;
+    if (m.type === "prog") status(m.label + "…", m.p);
+    else if (m.type === "err") { status("Gagal", null); $("out").hidden = true; $("empty").hidden = false; result = null; $("err").textContent = m.msg; w.terminate(); refresh(); }
+    else { w.terminate(); status("Selesai", 1); show(op, new Uint8Array(m.out), m.mode, m.ms); refresh(); }
+  };
+  w.onerror = e => { $("err").textContent = "Worker error: " + e.message; refresh(); };
+  w.postMessage({ op, buf: inBytes.slice().buffer, pwd: $("key").value, mode });
+}
+$("bEnc").onclick = () => run("enc");
+$("bDec").onclick = () => run("dec");
+
+function hex(b) {
+  let s = "";
+  for (let i = 0; i < Math.min(32, b.length); i++) s += b[i].toString(16).padStart(2, "0") + (i % 8 === 7 ? "\n" : " ");
+  return s.trim();
+}
+function hist(b) {
+  const h = new Float64Array(256);
+  for (let i = 0; i < b.length; i++) h[b[i]]++;
+  let ent = 0;
+  for (const c of h) if (c) { const p = c / b.length; ent -= p * Math.log2(p); }
+  return { h, ent };
+}
+const histData = {};
+function drawHist(id) {
+  const cv = $(id), d = histData[id];
+  if (!d) return;
+  const W = cv.clientWidth, H = cv.clientHeight, dpr = devicePixelRatio || 1;
+  cv.width = W * dpr; cv.height = H * dpr;
+  const g = cv.getContext("2d"); g.scale(dpr, dpr); g.clearRect(0, 0, W, H);
+  const max = Math.max(...d.h), bw = W / 256;
+  g.fillStyle = id === "histB" ? "#e4002b" : getComputedStyle(document.body).color;
+  for (let i = 0; i < 256; i++) { const bh = (d.h[i] / max) * (H - 8); g.fillRect(i * bw, H - bh, Math.max(bw - 0.3, 0.6), bh); }
+}
+const ro = new ResizeObserver(() => { drawHist("histA"); drawHist("histB"); });
+ro.observe($("histA")); ro.observe($("histB"));
+
+function videoBox(el, bytes, label) {
+  el.textContent = "";
+  const ext = (label || "").toLowerCase();
+  const type = ext.endsWith(".webm") ? "video/webm" : "video/mp4";
+  const v = document.createElement("video");
+  v.controls = true; v.muted = true; v.playsInline = true;
+  const u = URL.createObjectURL(new Blob([bytes], { type })); urls.push(u);
+  v.src = u;
+  v.onerror = () => {
+    el.textContent = "";
+    const n = document.createElement("div"); n.className = "none";
+    n.textContent = "Tidak bisa diputar: isinya acak (terenkripsi) atau format tidak didukung browser.";
+    el.appendChild(n);
+  };
+  el.appendChild(v);
+}
+
+function show(op, out, mode, ms) {
+  urls.forEach(URL.revokeObjectURL); urls = [];
+  const base = file.name.replace(/\.enc(\.mp4)?$/i, "").replace(/\.enc$/i, "");
+  const m = base.match(/\.(mp4|webm|mov)$/i);
+  const outName = op === "enc" ? file.name + ".enc.mp4" : base.replace(/\.[^.]+$/, "") + "_dekripsi." + (m ? m[1].toLowerCase() : "mp4");
+  result = { bytes: out, name: outName };
+  $("empty").hidden = true; $("out").hidden = false;
+
+  const steps = op === "enc"
+    ? (mode === 1 ? ["Plain", "k:XOR LCG", "Cipher"] : ["Plain", "k:XOR LCG", "k:DES-CBC", "Cipher"])
+    : (mode === 1 ? ["Cipher", "k:XOR LCG", "Plain"] : ["Cipher", "k:DES-CBC⁻¹", "k:XOR LCG", "Plain"]);
+  $("pipe").innerHTML = steps.map(s => s.startsWith("k:") ? `<span class="k">${s.slice(2)}</span>` : `<span>${s}</span>`).join("<em>→</em>");
+
+  const a = hist(inBytes), b = hist(out);
+  histData.histA = a; histData.histB = b;
+  $("hcapA").textContent = `Input · entropi ${a.ent.toFixed(3)} bit/byte`;
+  $("hcapB").textContent = `Output · entropi ${b.ent.toFixed(3)} bit/byte`;
+  drawHist("histA"); drawHist("histB");
+
+  const st = [
+    [op === "enc" ? "Enkripsi" : "Dekripsi", MODE[mode]],
+    [(ms / 1000).toFixed(2) + " s", "waktu proses"],
+    [(inBytes.length / 1e6 / Math.max(ms / 1000, 1e-3)).toFixed(1) + " MB/s", "kecepatan"],
+    [fmtSize(out.length), "ukuran output (input " + fmtSize(inBytes.length) + ")"]
+  ];
+  $("stats").innerHTML = st.map(([v, l]) => `<div><b></b><span></span></div>`).join("");
+  [...$("stats").children].forEach((d, i) => { d.firstChild.textContent = st[i][0]; d.lastChild.textContent = st[i][1]; });
+
+  $("hexA").textContent = hex(inBytes); $("hexB").textContent = hex(out);
+  videoBox($("vA"), inBytes, file.name);
+  videoBox($("vB"), out, outName);
+  $("saveMsg").textContent = outName;
+}
+
+$("bSave").onclick = async () => {
+  if (!result) return;
+  if (!downloads) { const u = URL.createObjectURL(new Blob([result.bytes])); const a = document.createElement("a"); a.href = u; a.download = result.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000); $("saveMsg").textContent = "Diunduh: " + result.name; return; }
+  try {
+    await downloads.save({ filename: result.name, data: new Blob([result.bytes]) });
+    $("saveMsg").textContent = "Tersimpan: " + result.name;
+  } catch (e) {
+    $("saveMsg").textContent = e && e.code === "declined" ? "Dibatalkan." : "Gagal menyimpan (" + (e && e.code || "error") + ").";
+  }
+};
+}
+</script>
+</body></html>
