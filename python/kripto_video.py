@@ -1,18 +1,15 @@
 """
 Enkripsi & Dekripsi Video
 =========================
-Algoritma 1 : Stream Cipher dengan keystream dari Linear Congruential Generator (LCG)
-Algoritma 2 : Gabungan (Super Enkripsi) -> Stream Cipher LCG  lalu  DES mode CBC
-
-Alur Algoritma 2:
-  Enkripsi : Plain --(XOR keystream LCG)--> C1 --(DES-CBC)--> Cipher
-  Dekripsi : Cipher --(DES-CBC dekripsi)--> C1 --(XOR keystream LCG)--> Plain
+Alur sistem:
+  Enkripsi : Video awal --(Stream Cipher LCG)--> Ciphertext --(Block Cipher DES-CBC)--> Ciphertext Final
+  Dekripsi : Ciphertext Final --(Block Cipher DES-CBC)--> Plaintext --(Stream Cipher LCG)--> Plaintext Final
 
 Video diperlakukan sebagai deretan byte, sehingga format apa pun (.mp4, .avi, .mkv) bisa diproses.
 Format file hasil sama dengan versi web (web/index.html), jadi keduanya saling kompatibel.
 
 Pemakaian (CLI):
-  python kripto_video.py enkripsi  input.mp4  output.enc  --kunci RAHASIA --mode gabungan
+  python kripto_video.py enkripsi  input.mp4  output.enc  --kunci RAHASIA
   python kripto_video.py dekripsi  output.enc hasil.mp4   --kunci RAHASIA
   python kripto_video.py                     (tanpa argumen -> buka GUI)
 
@@ -34,9 +31,7 @@ from Crypto.Cipher import DES
 #   MAGIC(4) | MODE(1) | KEYCHECK(4) | IV(8) | UKURAN_ASLI(8) | CIPHERTEXT
 # ---------------------------------------------------------------------------
 MAGIC = b"KVID"
-MODE_STREAM = 1
-MODE_GABUNGAN = 2
-NAMA_MODE = {MODE_STREAM: "Stream Cipher LCG", MODE_GABUNGAN: "Gabungan LCG + DES-CBC"}
+MODE_GABUNGAN = 2  # byte MODE pada header
 
 # Parameter LCG (Numerical Recipes):  X(n+1) = (a * X(n) + c) mod m
 LCG_A = 1664525
@@ -152,33 +147,34 @@ def des_cbc_dekripsi(data: bytes, kunci: bytes, iv: bytes) -> bytes:
 # ---------------------------------------------------------------------------
 # ALGORITMA 2 : Gabungan (Super Enkripsi)
 # ---------------------------------------------------------------------------
-def gabungan_enkripsi(data: bytes, seed: int, kunci_des: bytes, iv: bytes) -> bytes:
+def gabungan_enkripsi(data: bytes, seed: int, kunci_des: bytes, iv: bytes, log=print) -> bytes:
     c1 = stream_cipher(data, seed)                  # tahap 1: stream cipher LCG
+    log(f"  Ciphertext       : {c1[:16].hex(' ')}")
     return des_cbc_enkripsi(c1, kunci_des, iv)      # tahap 2: DES-CBC
 
 
-def gabungan_dekripsi(data: bytes, seed: int, kunci_des: bytes, iv: bytes) -> bytes:
+def gabungan_dekripsi(data: bytes, seed: int, kunci_des: bytes, iv: bytes, log=print) -> bytes:
     c1 = des_cbc_dekripsi(data, kunci_des, iv)      # urutan dibalik: DES-CBC dulu
+    log(f"  Plaintext        : {c1[:16].hex(' ')}")
     return stream_cipher(c1, seed)                  # lalu stream cipher LCG
 
 
 # ---------------------------------------------------------------------------
 # Fungsi file
 # ---------------------------------------------------------------------------
-def enkripsi_file(masuk: str, keluar: str, password: str, mode: int = MODE_GABUNGAN, log=print):
+def enkripsi_file(masuk: str, keluar: str, password: str, log=print):
     seed, kunci_des, cek = turunkan_kunci(password)
     with open(masuk, "rb") as f:
         data = f.read()
     iv = os.urandom(8)
     t = time.perf_counter()
-    if mode == MODE_STREAM:
-        cipher = stream_cipher(data, seed)
-    else:
-        cipher = gabungan_enkripsi(data, seed, kunci_des, iv)
+    log(f"  Video awal       : {data[:16].hex(' ')}")
+    cipher = gabungan_enkripsi(data, seed, kunci_des, iv, log)
+    log(f"  Ciphertext Final : {cipher[:16].hex(' ')}")
     dt = time.perf_counter() - t
     with open(keluar, "wb") as f:
-        f.write(MAGIC + bytes([mode]) + cek + iv + struct.pack(">Q", len(data)) + cipher)
-    log(f"[ENKRIPSI] {NAMA_MODE[mode]} | {len(data)/1e6:.2f} MB | {dt:.2f} detik -> {keluar}")
+        f.write(MAGIC + bytes([MODE_GABUNGAN]) + cek + iv + struct.pack(">Q", len(data)) + cipher)
+    log(f"[ENKRIPSI] Stream -> Block | {len(data)/1e6:.2f} MB | {dt:.2f} detik -> {keluar}")
     return dt
 
 
@@ -191,19 +187,20 @@ def dekripsi_file(masuk: str, keluar: str, password: str, log=print):
     mode, cek_file, iv = isi[4], isi[5:9], isi[9:17]
     ukuran = struct.unpack(">Q", isi[17:25])[0]
     cipher = isi[25:]
+    if mode != MODE_GABUNGAN:
+        raise ValueError("File ini dibuat dengan mode lama (stream saja) dan tidak didukung lagi.")
     if cek_file != cek:
         raise ValueError("Kunci salah.")
     t = time.perf_counter()
-    if mode == MODE_STREAM:
-        plain = stream_cipher(cipher, seed)
-    else:
-        plain = gabungan_dekripsi(cipher, seed, kunci_des, iv)
+    log(f"  Ciphertext Final : {cipher[:16].hex(' ')}")
+    plain = gabungan_dekripsi(cipher, seed, kunci_des, iv, log)
+    log(f"  Plaintext Final  : {plain[:16].hex(' ')}")
     dt = time.perf_counter() - t
     if len(plain) != ukuran:
         raise ValueError("Ukuran hasil tidak cocok, file rusak.")
     with open(keluar, "wb") as f:
         f.write(plain)
-    log(f"[DEKRIPSI] {NAMA_MODE[mode]} | {len(plain)/1e6:.2f} MB | {dt:.2f} detik -> {keluar}")
+    log(f"[DEKRIPSI] Block -> Stream | {len(plain)/1e6:.2f} MB | {dt:.2f} detik -> {keluar}")
     return dt
 
 
@@ -216,11 +213,10 @@ def jalankan_gui():
     from tkinter import filedialog, messagebox, ttk
 
     root = tk.Tk()
-    root.title("Enkripsi & Dekripsi Video - LCG + DES-CBC")
+    root.title("Enkripsi & Dekripsi Video - Stream + Block Cipher")
     root.geometry("560x380")
 
     v_in, v_out, v_key = tk.StringVar(), tk.StringVar(), tk.StringVar()
-    v_mode = tk.IntVar(value=MODE_GABUNGAN)
 
     def pilih_in():
         p = filedialog.askopenfilename(filetypes=[("Video / Terenkripsi", "*.mp4 *.avi *.mkv *.mov *.enc"), ("Semua", "*.*")])
@@ -246,7 +242,7 @@ def jalankan_gui():
             try:
                 log(f"Memproses {os.path.basename(v_in.get())} ...")
                 if aksi == "enc":
-                    enkripsi_file(v_in.get(), v_out.get(), v_key.get(), v_mode.get(), log)
+                    enkripsi_file(v_in.get(), v_out.get(), v_key.get(), log)
                 else:
                     dekripsi_file(v_in.get(), v_out.get(), v_key.get(), log)
             except Exception as e:
@@ -263,16 +259,16 @@ def jalankan_gui():
     ttk.Button(f, text="Pilih", command=pilih_out).grid(row=1, column=2)
     ttk.Label(f, text="Kunci").grid(row=2, column=0, sticky="w")
     ttk.Entry(f, textvariable=v_key, width=50, show="*").grid(row=2, column=1, sticky="w")
-    ttk.Label(f, text="Algoritma").grid(row=3, column=0, sticky="w")
-    ttk.Radiobutton(f, text="1. Stream Cipher LCG", variable=v_mode, value=MODE_STREAM).grid(row=3, column=1, sticky="w")
-    ttk.Radiobutton(f, text="2. Gabungan LCG + DES-CBC", variable=v_mode, value=MODE_GABUNGAN).grid(row=4, column=1, sticky="w")
+    ttk.Label(f, text="Alur").grid(row=3, column=0, sticky="w")
+    ttk.Label(f, text="Enkripsi: Stream Cipher -> Block Cipher").grid(row=3, column=1, sticky="w")
+    ttk.Label(f, text="Dekripsi: Block Cipher -> Stream Cipher").grid(row=4, column=1, sticky="w")
     bf = ttk.Frame(f)
     bf.grid(row=5, column=0, columnspan=3, pady=8)
     ttk.Button(bf, text="Enkripsi", command=lambda: proses("enc")).pack(side="left", padx=6)
     ttk.Button(bf, text="Dekripsi", command=lambda: proses("dec")).pack(side="left", padx=6)
     txt = tk.Text(f, height=8, width=68)
     txt.grid(row=6, column=0, columnspan=3)
-    log("Mode dekripsi terdeteksi otomatis dari header file .enc")
+    log("Pilih file, isi kunci, lalu Enkripsi atau Dekripsi.")
     root.mainloop()
 
 
@@ -281,17 +277,15 @@ def main():
     if len(sys.argv) == 1:
         jalankan_gui()
         return
-    ap = argparse.ArgumentParser(description="Enkripsi/dekripsi video: Stream Cipher LCG & Gabungan LCG + DES-CBC")
+    ap = argparse.ArgumentParser(description="Enkripsi/dekripsi video: Stream Cipher LCG + Block Cipher DES-CBC")
     ap.add_argument("aksi", choices=["enkripsi", "dekripsi"])
     ap.add_argument("masuk")
     ap.add_argument("keluar")
     ap.add_argument("--kunci", required=True)
-    ap.add_argument("--mode", choices=["stream", "gabungan"], default="gabungan",
-                    help="hanya untuk enkripsi; saat dekripsi mode dibaca dari header")
     a = ap.parse_args()
     try:
         if a.aksi == "enkripsi":
-            enkripsi_file(a.masuk, a.keluar, a.kunci, MODE_STREAM if a.mode == "stream" else MODE_GABUNGAN)
+            enkripsi_file(a.masuk, a.keluar, a.kunci)
         else:
             dekripsi_file(a.masuk, a.keluar, a.kunci)
     except ValueError as e:
