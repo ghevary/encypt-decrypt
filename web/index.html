@@ -13,8 +13,7 @@
    PICTURE: alat itu sendiri + jalur pipa Plain -> LCG -> DES-CBC -> Cipher, dan histogram byte sebelum/sesudah.
    COLOUR and TYPE: putih, hitam, merah sinyal #e4002b, satu abu; malam #0e0e0e. Archivo lebar 800 + Archivo.
    LAYOUT: tepi kiri tegas, garis atas tebal, dua kolom (kontrol | hasil) yang menumpuk di bawah 860px. */
-:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#111,#f2f2f2);--mut:light-dark(#6b6b6b,#9a9a9a);--line:light-dark(#d9d9d9,#2c2c2c);--soft:light-dark(#f4f4f4,#181818);--red:#e4002b}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+:root{color-scheme:dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#111,#f2f2f2);--mut:light-dark(#6b6b6b,#9a9a9a);--line:light-dark(#d9d9d9,#2c2c2c);--soft:light-dark(#f4f4f4,#181818);--red:#e4002b}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Archivo,system-ui,sans-serif;overflow-x:clip}
 h1,h2{font-stretch:112%;font-weight:800;line-height:1.05;margin:0;text-wrap:balance}
@@ -90,8 +89,7 @@ input[type=password],input[type=text]{width:100%;height:46px;padding:0 12px;bord
 .bar{height:10px;background:var(--soft);border:1px solid var(--line);margin:8px 0 16px}
 .bar i{display:block;height:100%;width:0;background:var(--red);transition:width .15s}
 .err{color:var(--red);font-weight:700}
-.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:20px}
-@media(max-width:520px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:20px}
 .stats div{border-left:4px solid var(--ink);padding-left:10px}
 .stats b{display:block;font-size:clamp(22px,3vw,30px);font-weight:800;font-stretch:112%;line-height:1.1;white-space:nowrap}
 .stats span{font-size:13px;color:var(--mut)}

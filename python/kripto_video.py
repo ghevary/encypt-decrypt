@@ -11,7 +11,7 @@ Format file hasil sama dengan versi web (web/index.html), jadi keduanya saling k
 Pemakaian (CLI):
   python kripto_video.py enkripsi  input.mp4  output.enc  --kunci RAHASIA
   python kripto_video.py dekripsi  output.enc hasil.mp4   --kunci RAHASIA
-  python kripto_video.py                     (tanpa argumen -> buka GUI)
+  python kripto_video.py                     (tanpa argumen -> buka tampilan web)
 
 Butuh: pip install pycryptodome numpy
 """
@@ -205,71 +205,20 @@ def dekripsi_file(masuk: str, keluar: str, password: str, log=print):
 
 
 # ---------------------------------------------------------------------------
-# GUI sederhana (Tkinter)
+# Tampilan: memakai versi web (web/index.html) yang dibuka di browser
 # ---------------------------------------------------------------------------
 def jalankan_gui():
-    import threading
-    import tkinter as tk
-    from tkinter import filedialog, messagebox, ttk
+    import pathlib
+    import webbrowser
 
-    root = tk.Tk()
-    root.title("Enkripsi & Dekripsi Video - Stream + Block Cipher")
-    root.geometry("560x380")
-
-    v_in, v_out, v_key = tk.StringVar(), tk.StringVar(), tk.StringVar()
-
-    def pilih_in():
-        p = filedialog.askopenfilename(filetypes=[("Video / Terenkripsi", "*.mp4 *.avi *.mkv *.mov *.enc"), ("Semua", "*.*")])
-        if p:
-            v_in.set(p)
-            v_out.set(p[:-4] + "_dekripsi.mp4" if p.endswith(".enc") else p + ".enc")
-
-    def pilih_out():
-        p = filedialog.asksaveasfilename()
-        if p:
-            v_out.set(p)
-
-    def log(msg):
-        txt.insert("end", msg + "\n")
-        txt.see("end")
-
-    def proses(aksi):
-        if not v_in.get() or not v_out.get() or not v_key.get():
-            messagebox.showwarning("Lengkapi", "Isi file input, output, dan kunci.")
+    di_sini = pathlib.Path(__file__).resolve().parent
+    for folder in (di_sini, di_sini.parent):
+        halaman = folder / "web" / "index.html"
+        if halaman.exists():
+            print("Membuka", halaman)
+            webbrowser.open(halaman.as_uri())
             return
-
-        def kerja():
-            try:
-                log(f"Memproses {os.path.basename(v_in.get())} ...")
-                if aksi == "enc":
-                    enkripsi_file(v_in.get(), v_out.get(), v_key.get(), log)
-                else:
-                    dekripsi_file(v_in.get(), v_out.get(), v_key.get(), log)
-            except Exception as e:
-                log(f"GAGAL: {e}")
-        threading.Thread(target=kerja, daemon=True).start()
-
-    f = ttk.Frame(root, padding=12)
-    f.pack(fill="both", expand=True)
-    ttk.Label(f, text="File input").grid(row=0, column=0, sticky="w")
-    ttk.Entry(f, textvariable=v_in, width=50).grid(row=0, column=1)
-    ttk.Button(f, text="Pilih", command=pilih_in).grid(row=0, column=2)
-    ttk.Label(f, text="File output").grid(row=1, column=0, sticky="w")
-    ttk.Entry(f, textvariable=v_out, width=50).grid(row=1, column=1)
-    ttk.Button(f, text="Pilih", command=pilih_out).grid(row=1, column=2)
-    ttk.Label(f, text="Kunci").grid(row=2, column=0, sticky="w")
-    ttk.Entry(f, textvariable=v_key, width=50, show="*").grid(row=2, column=1, sticky="w")
-    ttk.Label(f, text="Alur").grid(row=3, column=0, sticky="w")
-    ttk.Label(f, text="Enkripsi: Stream Cipher -> Block Cipher").grid(row=3, column=1, sticky="w")
-    ttk.Label(f, text="Dekripsi: Block Cipher -> Stream Cipher").grid(row=4, column=1, sticky="w")
-    bf = ttk.Frame(f)
-    bf.grid(row=5, column=0, columnspan=3, pady=8)
-    ttk.Button(bf, text="Enkripsi", command=lambda: proses("enc")).pack(side="left", padx=6)
-    ttk.Button(bf, text="Dekripsi", command=lambda: proses("dec")).pack(side="left", padx=6)
-    txt = tk.Text(f, height=8, width=68)
-    txt.grid(row=6, column=0, columnspan=3)
-    log("Pilih file, isi kunci, lalu Enkripsi atau Dekripsi.")
-    root.mainloop()
+    print("GAGAL: web/index.html tidak ditemukan.")
 
 
 # ---------------------------------------------------------------------------
